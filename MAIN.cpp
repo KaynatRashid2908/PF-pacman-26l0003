@@ -37,11 +37,13 @@ const sf::Color GHOST_COLORS[GHOST_COUNT] =
 const sf::Color BLUE_GHOST_COLOR(33, 33, 255);
 
 
-const int MENU = 0, PLAYING = 1, GAME_OVER = 2, WIN = 3;
+const int MENU = 0, PLAYING = 1, GAME_OVER = 2;
+const int MENU_ITEMS = 3;
+const int MENU_NEW_GAME = 0, MENU_CONTINUE = 1, MENU_EXIT = 2;
 
 // Maze symbols (must match maze.txt exactly)
-const char WALL = 'X', PELLET = '.', POWER = '0', EMPTY = '_';
-const char PLAYER_START = 'S', GHOST_START = 'E';
+const char WALL = '#', PELLET = '.', POWER = 'o', EMPTY = '-';
+const char PLAYER_START = 'P', GHOST_START = 'G';
 const int PELLET_SCORE = 10;
 const int POWER_PELLET_SCORE = 50;      // spec: 50 points
 const int POWER_MODE_FRAMES = 300;      // 5 seconds at 60 FPS
@@ -76,9 +78,31 @@ int powerModeTimer = 0;
 bool mazeLoaded = false;
 string mazeError = "";
 sf::Font hudFont;
-bool hudFontLoaded = false;
+bool hudFontLoaded = false; 
+int menuSelection = MENU_NEW_GAME;
+bool playerWon = false;
+string menuMessage = "";
+bool loadMaze();
 
 // ---------- Functions ----------
+
+void startNewGame()
+{
+    if (loadMaze())
+    {
+        menuMessage = "";
+        gameState = PLAYING;
+    }
+    else
+    {
+        menuMessage = mazeError;
+    }
+}
+
+void continueGame()
+{
+    menuMessage = "No saved game yet";
+}
 
 void handleInput(sf::RenderWindow& window)
 {
@@ -98,6 +122,40 @@ void handleInput(sf::RenderWindow& window)
                 requestedDirection = LEFT;
             else if (key->code == sf::Keyboard::Key::Right || key->code == sf::Keyboard::Key::D)
                 requestedDirection = RIGHT;
+
+            switch (gameState)
+            {
+            case MENU:
+                if (key->code == sf::Keyboard::Key::Up || key->code == sf::Keyboard::Key::W)
+                {
+                    menuSelection = (menuSelection + MENU_ITEMS - 1) % MENU_ITEMS;
+                    menuMessage = "";
+                }
+                else if (key->code == sf::Keyboard::Key::Down || key->code == sf::Keyboard::Key::S)
+                {
+                    menuSelection = (menuSelection + 1) % MENU_ITEMS;
+                    menuMessage = "";
+                }
+                else if (key->code == sf::Keyboard::Key::Enter)
+                {
+                    if (menuSelection == MENU_NEW_GAME)
+                        startNewGame();
+                    else if (menuSelection == MENU_CONTINUE)
+                        continueGame();
+                    else
+                        window.close();
+                }
+                break;
+            case PLAYING:
+                if (key->code == sf::Keyboard::Key::Escape)
+                    gameState = MENU;
+                break;
+            case GAME_OVER:
+                if (key->code == sf::Keyboard::Key::Enter)
+                    gameState = MENU;
+                break;
+            }
+
         }
     }
 }
@@ -264,6 +322,7 @@ void playerCaught()
     lives--;
     if (lives <= 0)
     {
+        playerWon = false;
         gameState = GAME_OVER;
         return;
     }
@@ -326,13 +385,14 @@ void checkPelletCollection()
         turnGhostsBlue();                
 
         // Starts blue mode, or restarts the 5 seconds if it is already running.
-        powerModeActive = true;
-        powerModeTimer = POWER_MODE_FRAMES;
+    
     }
 
     if (pelletsRemaining <= 0)
     {
-        gameState = WIN;
+        playerWon = true;
+        gameState = GAME_OVER;
+
     }
 }
 
@@ -422,18 +482,16 @@ void updateGame()
        
     case GAME_OVER:
         break;
-    case WIN:
-        break;
+   
     }
 }
 bool loadHudFont()
 {
     const string paths[] = {
-         "arial.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-
+    "arial.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     };
     for (const string& path : paths)
     {
@@ -473,21 +531,65 @@ void drawHUD(sf::RenderWindow& window)
     }
 
 }
+void drawCenteredText(sf::RenderWindow& window, const string& str,
+    unsigned size, float y, sf::Color color)
+{
+    if (!hudFontLoaded)
+        return;
+
+    sf::Text text(hudFont, str, size);
+    text.setFillColor(color);
+    sf::FloatRect bounds = text.getLocalBounds();
+    text.setOrigin({ bounds.position.x + bounds.size.x / 2.f, 0.f });
+    text.setPosition({ WIN_W / 2.f, y });
+    window.draw(text);
+}
+
+void drawMenu(sf::RenderWindow& window)
+{
+    drawCenteredText(window, "PAC-MAN", 56, 120.f, sf::Color::Yellow);
+
+    const string items[MENU_ITEMS] = { "New Game", "Continue", "Exit" };
+    for (int i = 0; i < MENU_ITEMS; i++)
+    {
+        bool selected = (i == menuSelection);
+        string label = selected ? "> " + items[i] + " <" : items[i];
+        sf::Color color = selected ? sf::Color::Yellow : sf::Color::White;
+        drawCenteredText(window, label, 30, 250.f + i * 55.f, color);
+    }
+
+    if (menuMessage != "")
+        drawCenteredText(window, menuMessage, 20, 450.f, sf::Color::Red);
+
+    drawCenteredText(window, "Up/Down to choose, Enter to select", 18, 600.f,
+        sf::Color(150, 150, 150));
+}
+
+void drawGameOverScreen(sf::RenderWindow& window)
+{
+    string title = playerWon ? "YOU WIN" : "GAME OVER";
+    sf::Color color = playerWon ? sf::Color::Green : sf::Color::Red;
+
+    drawCenteredText(window, title, 56, 200.f, color);
+    drawCenteredText(window, "Final score: " + to_string(score), 32, 300.f, sf::Color::White);
+    drawCenteredText(window, "Press Enter", 26, 380.f, sf::Color::Yellow);
+}
+
+
 void drawGame(sf::RenderWindow& window)
 {
     window.clear(sf::Color::Black);
     switch (gameState)
     {
     case MENU:
+        drawMenu(window);
         break;
     case PLAYING:
         drawHUD(window);
         break;
     case GAME_OVER:
         drawHUD(window);
-        break;
-    case WIN:
-        drawHUD(window);
+        drawGameOverScreen(window);
         break;
     }
     window.display();
@@ -504,6 +606,7 @@ bool loadMaze()
     moveCounter = 0;
     mazeLoaded = false;
     lives = START_LIVES;
+    playerWon = false;
 
     ifstream file("maze.txt");
 
@@ -590,14 +693,14 @@ bool loadMaze()
 
     if (playerCount != 1)
     {
-        mazeError = "ERROR: Maze must contain exactly one S player start";
+        mazeError = "ERROR: Maze must contain exactly one P player start";
         return false;
     }
 
     if (ghostCount != GHOST_COUNT)
     {
         
-            mazeError = "ERROR: Maze must contain exactly 4 E ghost starts";
+            mazeError = "ERROR: Maze must contain exactly 4 G ghost starts";
         return false;
     }
 
@@ -622,12 +725,13 @@ int main()
 
     sf::RenderWindow window(sf::VideoMode({ WIN_W, WIN_H }), "Pac-Man");
     window.setFramerateLimit(60);
+    window.setKeyRepeatEnabled(false);
     srand((unsigned)time(0));
 
     if (!loadHudFont())
-        cout << "could not load aial.ttf,score text will not show\n";
+        cout << "could not load arial.ttf,score text will not show\n";
 
-    gameState = PLAYING;   // TEMPORARY: remove once your menu starts the game
+   
 
 
     while (window.isOpen())
