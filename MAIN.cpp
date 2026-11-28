@@ -25,7 +25,7 @@ const int GHOST_MOVE_FRAMES = 10;
 constexpr int GHOST_COUNT = 4;
 const int BLUE_GHOST_MOVE_FRAMES = 16;
 const int GHOST_EAT_SCORE = 200;
-const int START_LIVES = 3;   // placeholder until Feature 6
+const int START_LIVES = 3;
 
 const sf::Color GHOST_COLORS[GHOST_COUNT] =
 {
@@ -444,11 +444,9 @@ void moveGhosts()
         if (ghostMoveCounter[i] < needed)
             continue;
         ghostMoveCounter[i] = 0;
-
         int dir = chooseGhostDirection(i);
         if (dir == 0)
             continue;
-
         int r, c;
         getNextCell(ghostRow[i], ghostCol[i], dir, r, c);
         ghostRow[i] = r;
@@ -468,7 +466,6 @@ void savePreviousPositions()
     }
 }
 
-// Placeholder: adjust when you build Feature 6.
 void playerCaught()
 {
     lives--;
@@ -531,12 +528,12 @@ void checkPelletCollection()
         score += POWER_PELLET_SCORE;
         maze[playerRow][playerCol] = EMPTY;
         pelletsRemaining--;
+        // Starts blue mode, or restarts the 5 seconds if it is already running.
         powerModeActive = true;
         powerModeTimer = POWER_MODE_FRAMES;
         turnGhostsBlue();                
 
-        // Starts blue mode, or restarts the 5 seconds if it is already running.
-    
+     
     }
 
     if (pelletsRemaining <= 0)
@@ -625,6 +622,7 @@ void updateGame()
             break;      // player just won
         if (checkGhostCollisions())
             break;    // caught right after the player moved
+        if(requestedDirection!=0)
         moveGhosts();
         checkGhostCollisions();               // caught after the ghosts moved
         break;
@@ -725,6 +723,175 @@ void drawGameOverScreen(sf::RenderWindow& window)
     drawCenteredText(window, "Press Enter", 26, 380.f, sf::Color::Yellow);
 }
 
+void drawMaze(sf::RenderWindow& window)
+{
+    for (int row = 0; row < ROWS; row++)
+    {
+        for (int col = 0; col < COLS; col++)
+        {
+            float x = (float)(col * TILE);
+            float y = (float)(row * TILE + HUD);     // + HUD: the HUD takes the top 50 pixels
+
+            if (maze[row][col] == WALL)
+            {
+                sf::RectangleShape wall({ TILE - 2.f, TILE - 2.f });
+                wall.setPosition({ x + 1.f, y + 1.f });
+                wall.setFillColor(sf::Color(33, 33, 222));
+                window.draw(wall);
+            }
+            else if (maze[row][col] == PELLET)
+            {
+                sf::CircleShape pellet(3.f);
+                pellet.setPosition({ x + TILE / 2.f - 3.f, y + TILE / 2.f - 3.f });
+                pellet.setFillColor(sf::Color(255, 220, 180));
+                window.draw(pellet);
+            }
+            else if (maze[row][col] == POWER)
+            {
+                sf::CircleShape power(8.f);
+                power.setPosition({ x + TILE / 2.f - 8.f, y + TILE / 2.f - 8.f });
+                power.setFillColor(sf::Color::White);
+                window.draw(power);
+            }
+        }
+    }
+}
+
+void drawPlayer(sf::RenderWindow& window)
+{
+    sf::CircleShape player(TILE / 2.f - 3.f);
+    player.setFillColor(sf::Color::Yellow);
+    player.setPosition({ playerCol * (float)TILE + 3.f, playerRow * (float)TILE + HUD + 3.f });
+    window.draw(player);
+}
+
+void drawGhosts(sf::RenderWindow& window)
+{
+    for (int i = 0; i < GHOST_COUNT; i++)
+    {
+        sf::RectangleShape ghost({ TILE - 6.f, TILE - 6.f });
+        ghost.setFillColor(ghostBlue[i] ? BLUE_GHOST_COLOR : GHOST_COLORS[i]);
+        ghost.setPosition({ ghostCol[i] * (float)TILE + 3.f, ghostRow[i] * (float)TILE + HUD + 3.f });
+        window.draw(ghost);
+    }
+}
+void drawDisc(sf::RenderWindow& window, float cx, float cy, float r, sf::Color color)
+{
+    sf::CircleShape disc(r);
+    disc.setFillColor(color);
+    disc.setPosition({ cx - r, cy - r });
+    window.draw(disc);
+}
+
+void drawTriangle(sf::RenderWindow& window, sf::Vector2f a, sf::Vector2f b,
+    sf::Vector2f c, sf::Color color)
+{
+    sf::ConvexShape tri(3);
+    tri.setPoint(0, a);
+    tri.setPoint(1, b);
+    tri.setPoint(2, c);
+    tri.setFillColor(color);
+    window.draw(tri);
+}
+// Mixes a ghost colour with cream to get a soft pastel body
+sf::Color pastelOf(sf::Color c)
+{
+    return sf::Color((unsigned char)(c.r * 0.35f + 165.f),
+        (unsigned char)(c.g * 0.35f + 161.f),
+        (unsigned char)(c.b * 0.35f + 152.f));
+}
+
+// The ghost silhouette: dome head, bell-shaped body, wavy hem and two little arms.
+// "grow" makes every part a bit bigger, which is how the outline is made.
+void drawGhostShape(sf::RenderWindow& window, float cx, float y, float grow, sf::Color color)
+{
+    drawDisc(window, cx, y + 12.f, 10.f + grow, color);                // head
+
+    sf::ConvexShape torso(4);                                            // body, wider at the bottom
+    torso.setPoint(0, { cx - 10.f - grow, y + 12.f });
+    torso.setPoint(1, { cx + 10.f + grow, y + 12.f });
+    torso.setPoint(2, { cx + 13.f + grow, y + 24.f });
+    torso.setPoint(3, { cx - 13.f - grow, y + 24.f });
+    torso.setFillColor(color);
+    window.draw(torso);
+
+    for (int k = 0; k < 4; k++)                                          // wavy hem
+        drawDisc(window, cx - 9.75f + k * 6.5f, y + 24.f, 3.5f + grow, color);
+
+    drawDisc(window, cx - 12.f, y + 17.f, 3.f + grow, color);            // left arm
+    drawDisc(window, cx + 12.f, y + 17.f, 3.f + grow, color);            // right arm
+}
+
+void drawCuteGhost(sf::RenderWindow& window, int i)
+{
+    float x = ghostCol[i] * (float)TILE;
+    float y = ghostRow[i] * (float)TILE + HUD;
+    float cx = x + TILE / 2.f;
+
+    bool blue = ghostBlue[i];
+    // in the last 1.5 seconds of blue mode the ghost flashes white
+    bool flashing = blue && powerModeActive && powerModeTimer < 90
+        && (powerModeTimer / 10) % 2 == 0;
+
+    sf::Color outline(95, 80, 75);
+    sf::Color body = pastelOf(GHOST_COLORS[i]);
+    if (blue)
+        body = flashing ? sf::Color(250, 250, 250) : BLUE_GHOST_COLOR;
+
+    drawGhostShape(window, cx, y, 1.5f, outline);     // outline first (slightly bigger)
+    drawGhostShape(window, cx, y, 0.f, body);         // then the body on top
+
+    if (blue)
+    {
+        // scared face: round eyes and a zigzag mouth
+        sf::Color face = flashing ? sf::Color(220, 30, 30) : sf::Color::White;
+        drawDisc(window, cx - 4.f, y + 14.f, 2.f, face);
+        drawDisc(window, cx + 4.f, y + 14.f, 2.f, face);
+        for (int k = 0; k < 4; k++)
+        {
+            sf::RectangleShape piece({ 3.f, 1.6f });
+            piece.setPosition({ cx - 6.f + k * 4.f, y + (k % 2 == 0 ? 20.f : 18.5f) });
+            piece.setFillColor(face);
+            window.draw(piece);
+        }
+        return;
+    }
+
+    // the bow on the head uses the ghost's own colour
+    sf::Color bow = GHOST_COLORS[i];
+    sf::Color knot((unsigned char)(bow.r * 0.75f),
+        (unsigned char)(bow.g * 0.75f),
+        (unsigned char)(bow.b * 0.75f));
+    float bx = cx + 6.f, by = y + 4.f;
+    drawTriangle(window, { bx, by }, { bx - 5.f, by - 3.5f }, { bx - 5.f, by + 3.5f }, bow);
+    drawTriangle(window, { bx, by }, { bx + 5.f, by - 3.5f }, { bx + 5.f, by + 3.5f }, bow);
+    drawDisc(window, bx, by, 1.6f, knot);
+
+    // the face looks a little in the direction the ghost is moving
+    float lx = 0.f, ly = 0.f;
+    if (ghostDir[i] == LEFT)       lx = -1.5f;
+    else if (ghostDir[i] == RIGHT) lx = 1.5f;
+    else if (ghostDir[i] == UP)    ly = -1.5f;
+    else if (ghostDir[i] == DOWN)  ly = 1.5f;
+
+    sf::Color dark(40, 30, 30);
+    drawDisc(window, cx - 8.f + lx, y + 17.5f + ly, 2.3f, sf::Color(255, 140, 160, 170));   // blush
+    drawDisc(window, cx + 8.f + lx, y + 17.5f + ly, 2.3f, sf::Color(255, 140, 160, 170));
+    drawDisc(window, cx - 4.f + lx, y + 14.f + ly, 2.2f, dark);                             // eyes
+    drawDisc(window, cx + 4.f + lx, y + 14.f + ly, 2.2f, dark);
+    drawDisc(window, cx - 3.3f + lx, y + 13.3f + ly, 0.8f, sf::Color::White);               // sparkle
+    drawDisc(window, cx + 4.7f + lx, y + 13.3f + ly, 0.8f, sf::Color::White);
+    drawDisc(window, cx - 2.f + lx, y + 18.5f + ly, 0.9f, dark);                            // smile
+    drawDisc(window, cx + lx, y + 19.5f + ly, 0.9f, dark);
+    drawDisc(window, cx + 2.f + lx, y + 18.5f + ly, 0.9f, dark);
+}
+
+void drawGhostsCute(sf::RenderWindow& window)
+{
+    for (int i = 0; i < GHOST_COUNT; i++)
+        drawCuteGhost(window, i);
+}
+
 
 void drawGame(sf::RenderWindow& window)
 {
@@ -735,6 +902,9 @@ void drawGame(sf::RenderWindow& window)
         drawMenu(window);
         break;
     case PLAYING:
+        drawMaze(window);
+        drawGhostsCute(window);
+        drawPlayer(window);
         drawHUD(window);
         break;
     case GAME_OVER:
@@ -867,12 +1037,6 @@ bool loadMaze()
 
 int main()
 {
-    if (!loadMaze())
-    {
-        cout << mazeError << "\n";
-        return 1;
-    }
-
     sf::RenderWindow window(sf::VideoMode({ WIN_W, WIN_H }), "Pac-Man");
     window.setFramerateLimit(60);
     window.setKeyRepeatEnabled(false);
