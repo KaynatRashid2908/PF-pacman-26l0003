@@ -47,6 +47,7 @@ const char PLAYER_START = 'P', GHOST_START = 'G';
 const int PELLET_SCORE = 10;
 const int POWER_PELLET_SCORE = 50;      // spec: 50 points
 const int POWER_MODE_FRAMES = 300;      // 5 seconds at 60 FPS
+const string SAVE_FILE = "savegame.txt";
 
 // ---------- Globals ----------
 char maze[ROWS][COLS];
@@ -99,9 +100,157 @@ void startNewGame()
     }
 }
 
+bool isOpenCell(char grid[ROWS][COLS], int row, int col)
+{
+    return row >= 0 && row < ROWS && col >= 0 && col < COLS && grid[row][col] != WALL;
+}
+
+void saveGame()
+{
+    ofstream file(SAVE_FILE);
+    if (!file.is_open())
+    {
+        menuMessage = "Could not save the game";
+        return;
+    }
+
+    file << score << " " << lives << "\n";
+    file << playerRow << " " << playerCol << "\n";
+    for (int i = 0; i < GHOST_COUNT; i++)
+    {
+        file << ghostRow[i] << " " << ghostCol[i];
+        if (i < GHOST_COUNT - 1)
+            file << " ";
+    }
+    file << "\n";
+
+    for (int row = 0; row < ROWS; row++)
+    {
+        for (int col = 0; col < COLS; col++)
+            file << maze[row][col];
+        file << "\n";
+    }
+}
+
+void clearSaveFile()
+{
+    ofstream file(SAVE_FILE);     // opening it empties the file
+    file.close();
+}
+
+void endGame(bool won)
+{
+    playerWon = won;
+    gameState = GAME_OVER;
+    clearSaveFile();              // a finished game cannot be continued
+}
+
 void continueGame()
 {
-    menuMessage = "No saved game yet";
+    ifstream file(SAVE_FILE);
+    if (!file.is_open() || file.peek() == ifstream::traits_type::eof())
+    {
+        menuMessage = "No saved game";
+        return;
+    }
+
+    // 1) Read everything into temporary variables first
+    int savedScore = 0, savedLives = 0, savedPlayerRow = 0, savedPlayerCol = 0;
+    int savedGhostRow[GHOST_COUNT] = {};
+    int savedGhostCol[GHOST_COUNT] = {};
+    char savedMaze[ROWS][COLS] = {};
+    int savedPellets = 0;
+    bool ok = true;
+
+    if (!(file >> savedScore >> savedLives >> savedPlayerRow >> savedPlayerCol))
+        ok = false;
+
+    for (int i = 0; ok && i < GHOST_COUNT; i++)
+    {
+        if (!(file >> savedGhostRow[i] >> savedGhostCol[i]))
+            ok = false;
+    }
+
+    if (ok)
+        file.ignore(numeric_limits<streamsize>::max(), '\n');
+
+    for (int row = 0; ok && row < ROWS; row++)
+    {
+        string line;
+        if (!getline(file, line) || (int)line.length() < COLS)
+        {
+            ok = false;
+            break;
+        }
+        for (int col = 0; col < COLS; col++)
+        {
+            char c = line[col];
+            if (c != WALL && c != PELLET && c != POWER && c != EMPTY)
+            {
+                ok = false;
+                break;
+            }
+            savedMaze[row][col] = c;
+            if (c == PELLET || c == POWER)
+                savedPellets++;
+        }
+    }
+
+    // 2) Check that the numbers make sense
+    if (ok)
+    {
+        if (savedScore < 0 || savedLives < 1 || savedLives > START_LIVES || savedPellets == 0)
+            ok = false;
+        else if (!isOpenCell(savedMaze, savedPlayerRow, savedPlayerCol))
+            ok = false;
+
+        for (int i = 0; ok && i < GHOST_COUNT; i++)
+        {
+            if (!isOpenCell(savedMaze, savedGhostRow[i], savedGhostCol[i]))
+                ok = false;
+        }
+    }
+
+    if (!ok)
+    {
+        menuMessage = "Save file is damaged";
+        return;
+    }
+
+    // 3) loadMaze() gives the start positions and resets everything
+    //    (directions, blue mode, timers). Then the saved values go on top.
+    if (!loadMaze())
+    {
+        menuMessage = mazeError;
+        return;
+    }
+
+    score = savedScore;
+    lives = savedLives;
+    playerRow = savedPlayerRow;
+    playerCol = savedPlayerCol;
+
+    for (int i = 0; i < GHOST_COUNT; i++)
+    {
+        ghostRow[i] = savedGhostRow[i];
+        ghostCol[i] = savedGhostCol[i];
+        ghostPrevRow[i] = ghostRow[i];
+        ghostPrevCol[i] = ghostCol[i];
+    }
+
+    pelletsRemaining = 0;                      // count the pellets again
+    for (int row = 0; row < ROWS; row++)
+    {
+        for (int col = 0; col < COLS; col++)
+        {
+            maze[row][col] = savedMaze[row][col];
+            if (maze[row][col] == PELLET || maze[row][col] == POWER)
+                pelletsRemaining++;
+        }
+    }
+
+    menuMessage = "";
+    gameState = PLAYING;
 }
 
 void handleInput(sf::RenderWindow& window)
@@ -148,7 +297,10 @@ void handleInput(sf::RenderWindow& window)
                 break;
             case PLAYING:
                 if (key->code == sf::Keyboard::Key::Escape)
+                {
+                    saveGame();
                     gameState = MENU;
+                }
                 break;
             case GAME_OVER:
                 if (key->code == sf::Keyboard::Key::Enter)
@@ -322,8 +474,7 @@ void playerCaught()
     lives--;
     if (lives <= 0)
     {
-        playerWon = false;
-        gameState = GAME_OVER;
+        endGame(false);
         return;
     }
     playerRow = playerStartRow;
@@ -390,8 +541,7 @@ void checkPelletCollection()
 
     if (pelletsRemaining <= 0)
     {
-        playerWon = true;
-        gameState = GAME_OVER;
+        endGame(true);
 
     }
 }
